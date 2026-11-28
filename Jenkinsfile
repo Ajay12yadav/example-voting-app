@@ -11,6 +11,8 @@ pipeline {
 
     environment {
         IMAGE_NAME = 'vote'
+        REGISTRY   = 'ghcr.io'
+        REPO_OWNER = 'ajay12yadav'
     }
 
     stages {
@@ -39,11 +41,35 @@ pipeline {
                 '''
             }
         }
+
+        stage('Push Image') {
+            steps {
+                withCredentials([usernamePassword(
+                        credentialsId: 'ghcr-credentials',
+                        usernameVariable: 'GHCR_USER',
+                        passwordVariable: 'GHCR_PASS')]) {
+                    sh '''
+                        export DOCKER_CONFIG="$WORKSPACE/.docker"
+                        mkdir -p "$DOCKER_CONFIG"
+
+                        printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
+
+                        docker tag  ${IMAGE_NAME}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
+                        docker push ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
+
+                        docker logout ${REGISTRY}
+                    '''
+                }
+            }
+        }
     }
 
     post {
         always {
-            sh 'docker rmi ${IMAGE_NAME}:${BUILD_NUMBER} || true'
+            sh '''
+                docker rmi ${IMAGE_NAME}:${BUILD_NUMBER} || true
+                docker rmi ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER} || true
+            '''
             cleanWs()
         }
     }
