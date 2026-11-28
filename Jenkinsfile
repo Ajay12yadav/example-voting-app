@@ -12,7 +12,7 @@ pipeline {
     environment {
         IMAGE_NAME = 'vote'
         REGISTRY   = 'ghcr.io'
-        REPO_OWNER = 'Ajay12yadav'
+        REPO_OWNER = 'ajay12yadav'
     }
 
     stages {
