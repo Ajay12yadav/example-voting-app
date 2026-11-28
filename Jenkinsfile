@@ -26,6 +26,18 @@ pipeline {
                 sh 'docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
             }
         }
+
+        stage('Trivy Scan') {
+            steps {
+                sh '''
+                    trivy image \
+                      --severity HIGH,CRITICAL \
+                      --exit-code 0 \
+                      --no-progress \
+                      ${IMAGE_NAME}:${BUILD_NUMBER}
+                '''
+            }
+        }
     }
 
     post {
@@ -34,4 +46,3 @@ pipeline {
         }
     }
 }
-
