@@ -1,10 +1,11 @@
 # base defines a base stage that uses the official python runtime base image
 FROM python:3.11-slim AS base
 
+# Add curl for healthcheck; upgrade libzstd1 to pick up Debian's security fix
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
     apt-get install -y --no-install-recommends --only-upgrade libzstd1 && \
-    rm -rf /var/lib/apt/lists/*# Add curl for healthcheck
+    rm -rf /var/lib/apt/lists/*
 
 # Set the application directory
 WORKDIR /usr/local/app
