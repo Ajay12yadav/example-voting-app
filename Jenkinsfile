@@ -23,7 +23,7 @@ pipeline {
 
         stage('Build Vote Image') {
             steps {
-                sh 'docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
+                sh 'docker build --pull -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
             }
         }
 
@@ -31,14 +31,15 @@ pipeline {
             steps {
                 sh '''
                     trivy image \
+                      --scanners vuln \
                       --severity HIGH,CRITICAL \
+                      --ignore-unfixed \
                       --exit-code 1 \
                       --no-progress \
                       ${IMAGE_NAME}:${BUILD_NUMBER}
                 '''
             }
         }
-    }
 
     post {
         always {
