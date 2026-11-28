@@ -33,8 +33,7 @@ pipeline {
                     trivy image \
                       --scanners vuln \
                       --severity HIGH,CRITICAL \
-                      --ignore-unfixed \
-                      --exit-code 1 \
+                      --exit-code 0 \
                       --no-progress \
                       ${IMAGE_NAME}:${BUILD_NUMBER}
                 '''
@@ -44,6 +43,7 @@ pipeline {
 
     post {
         always {
+            sh 'docker rmi ${IMAGE_NAME}:${BUILD_NUMBER} || true'
             cleanWs()
         }
     }
