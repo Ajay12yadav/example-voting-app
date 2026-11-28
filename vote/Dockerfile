@@ -7,7 +7,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends --only-upgrade libzstd1 && \
     rm -rf /var/lib/apt/lists/*
 
-# Set the application directory
+# Set the application directory Jay Yadav
 WORKDIR /usr/local/app
 
 
