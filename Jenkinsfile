@@ -23,42 +23,37 @@ pipeline {
             }
         }
 
-        stage('Build Vote Image') {
-            steps {
-                sh 'docker build --pull -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
-            }
-        }
+        stage('Vote') {
+            when { changeset "vote/**" }
+            stages {
+                stage('Build Vote Image') {
+                    steps {
+                        sh 'docker build --pull -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
+                    }
+                }
 
-        stage('Trivy Scan') {
-            steps {
-                sh '''
-                    trivy image \
-                      --scanners vuln \
-                      --severity HIGH,CRITICAL \
-                      --exit-code 0 \
-                      --no-progress \
-                      ${IMAGE_NAME}:${BUILD_NUMBER}
-                '''
-            }
-        }
+                stage('Trivy Scan') {
+                    steps {
+                        sh 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress ${IMAGE_NAME}:${BUILD_NUMBER}'
+                    }
+                }
 
-        stage('Push Image') {
-            steps {
-                withCredentials([usernamePassword(
-                        credentialsId: 'ghcr-credentials',
-                        usernameVariable: 'GHCR_USER',
-                        passwordVariable: 'GHCR_PASS')]) {
-                    sh '''
-                        export DOCKER_CONFIG="$WORKSPACE/.docker"
-                        mkdir -p "$DOCKER_CONFIG"
-
-                        printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
-
-                        docker tag  ${IMAGE_NAME}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
-                        docker push ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
-
-                        docker logout ${REGISTRY}
-                    '''
+                stage('Push Image') {
+                    steps {
+                        withCredentials([usernamePassword(
+                                credentialsId: 'ghcr-credentials',
+                                usernameVariable: 'GHCR_USER',
+                                passwordVariable: 'GHCR_PASS')]) {
+                            sh '''
+                                export DOCKER_CONFIG="$WORKSPACE/.docker"
+                                mkdir -p "$DOCKER_CONFIG"
+                                printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
+                                docker tag  ${IMAGE_NAME}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
+                                docker push ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
+                                docker logout ${REGISTRY}
+                            '''
+                        }
+                    }
                 }
             }
         }
