@@ -91,6 +91,40 @@ pipeline {
                         }
                     }
                 }
+
+                stage('Worker') {
+                    when { changeset "worker/**" }
+                    environment { SERVICE = 'worker' }
+                    stages {
+                        stage('Worker: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
+                            }
+                        }
+                        stage('Worker: Scan') {
+                            steps {
+                                sh 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress ${SERVICE}:${BUILD_NUMBER}'
+                            }
+                        }
+                        stage('Worker: Push') {
+                            steps {
+                                withCredentials([usernamePassword(
+                                        credentialsId: 'ghcr-credentials',
+                                        usernameVariable: 'GHCR_USER',
+                                        passwordVariable: 'GHCR_PASS')]) {
+                                    sh '''
+                                        export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
+                                        mkdir -p "$DOCKER_CONFIG"
+                                        printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
+                                        docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker logout ${REGISTRY}
+                                    '''
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -98,7 +132,7 @@ pipeline {
     post {
         always {
             sh '''
-                for s in vote result; do
+                for s in vote result worker; do
                     docker rmi ${s}:${BUILD_NUMBER} || true
                     docker rmi ${REGISTRY}/${REPO_OWNER}/${s}:${BUILD_NUMBER} || true
                 done
