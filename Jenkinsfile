@@ -4,13 +4,12 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         timestamps()
-        timeout(time: 15, unit: 'MINUTES')
+        timeout(time: 20, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '10'))
         disableConcurrentBuilds()
     }
 
     environment {
-        IMAGE_NAME = 'vote'
         REGISTRY   = 'ghcr.io'
         REPO_OWNER = 'ajay12yadav'
     }
@@ -23,35 +22,72 @@ pipeline {
             }
         }
 
-        stage('Vote') {
-            when { changeset "vote/**" }
-            stages {
-                stage('Build Vote Image') {
-                    steps {
-                        sh 'docker build --pull -t ${IMAGE_NAME}:${BUILD_NUMBER} ./vote'
+        stage('Services') {
+            parallel {
+                stage('Vote') {
+                    when { changeset "vote/**" }
+                    environment { SERVICE = 'vote' }
+                    stages {
+                        stage('Vote: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
+                            }
+                        }
+                        stage('Vote: Scan') {
+                            steps {
+                                sh 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress ${SERVICE}:${BUILD_NUMBER}'
+                            }
+                        }
+                        stage('Vote: Push') {
+                            steps {
+                                withCredentials([usernamePassword(
+                                        credentialsId: 'ghcr-credentials',
+                                        usernameVariable: 'GHCR_USER',
+                                        passwordVariable: 'GHCR_PASS')]) {
+                                    sh '''
+                                        export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
+                                        mkdir -p "$DOCKER_CONFIG"
+                                        printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
+                                        docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker logout ${REGISTRY}
+                                    '''
+                                }
+                            }
+                        }
                     }
                 }
 
-                stage('Trivy Scan') {
-                    steps {
-                        sh 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress ${IMAGE_NAME}:${BUILD_NUMBER}'
-                    }
-                }
-
-                stage('Push Image') {
-                    steps {
-                        withCredentials([usernamePassword(
-                                credentialsId: 'ghcr-credentials',
-                                usernameVariable: 'GHCR_USER',
-                                passwordVariable: 'GHCR_PASS')]) {
-                            sh '''
-                                export DOCKER_CONFIG="$WORKSPACE/.docker"
-                                mkdir -p "$DOCKER_CONFIG"
-                                printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
-                                docker tag  ${IMAGE_NAME}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
-                                docker push ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER}
-                                docker logout ${REGISTRY}
-                            '''
+                stage('Result') {
+                    when { changeset "result/**" }
+                    environment { SERVICE = 'result' }
+                    stages {
+                        stage('Result: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
+                            }
+                        }
+                        stage('Result: Scan') {
+                            steps {
+                                sh 'trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress ${SERVICE}:${BUILD_NUMBER}'
+                            }
+                        }
+                        stage('Result: Push') {
+                            steps {
+                                withCredentials([usernamePassword(
+                                        credentialsId: 'ghcr-credentials',
+                                        usernameVariable: 'GHCR_USER',
+                                        passwordVariable: 'GHCR_PASS')]) {
+                                    sh '''
+                                        export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
+                                        mkdir -p "$DOCKER_CONFIG"
+                                        printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
+                                        docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
+                                        docker logout ${REGISTRY}
+                                    '''
+                                }
+                            }
                         }
                     }
                 }
@@ -62,8 +98,10 @@ pipeline {
     post {
         always {
             sh '''
-                docker rmi ${IMAGE_NAME}:${BUILD_NUMBER} || true
-                docker rmi ${REGISTRY}/${REPO_OWNER}/${IMAGE_NAME}:${BUILD_NUMBER} || true
+                for s in vote result; do
+                    docker rmi ${s}:${BUILD_NUMBER} || true
+                    docker rmi ${REGISTRY}/${REPO_OWNER}/${s}:${BUILD_NUMBER} || true
+                done
             '''
             cleanWs()
         }
