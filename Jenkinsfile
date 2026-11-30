@@ -67,13 +67,12 @@ pipeline {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         for i in $(seq 1 30); do
-                                          STATUS=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}" \
-                                            | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
-                                          if [ "$STATUS" = "OK" ]; then
+                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
+                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
+                                          if echo "$RESP" | grep -q '"status":"OK"'; then
                                             echo "Quality Gate passed for ${SERVICE}"
                                             exit 0
-                                          elif [ "$STATUS" = "ERROR" ]; then
+                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
                                             echo "Quality Gate FAILED for ${SERVICE}"
                                             exit 1
                                           fi
@@ -147,13 +146,12 @@ pipeline {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         for i in $(seq 1 30); do
-                                          STATUS=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}" \
-                                            | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
-                                          if [ "$STATUS" = "OK" ]; then
+                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
+                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
+                                          if echo "$RESP" | grep -q '"status":"OK"'; then
                                             echo "Quality Gate passed for ${SERVICE}"
                                             exit 0
-                                          elif [ "$STATUS" = "ERROR" ]; then
+                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
                                             echo "Quality Gate FAILED for ${SERVICE}"
                                             exit 1
                                           fi
@@ -227,13 +225,12 @@ pipeline {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         for i in $(seq 1 30); do
-                                          STATUS=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}" \
-                                            | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
-                                          if [ "$STATUS" = "OK" ]; then
+                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
+                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
+                                          if echo "$RESP" | grep -q '"status":"OK"'; then
                                             echo "Quality Gate passed for ${SERVICE}"
                                             exit 0
-                                          elif [ "$STATUS" = "ERROR" ]; then
+                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
                                             echo "Quality Gate FAILED for ${SERVICE}"
                                             exit 1
                                           fi
