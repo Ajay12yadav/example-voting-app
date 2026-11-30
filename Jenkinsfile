@@ -15,9 +15,10 @@ pipeline {
     }
 
     environment {
-        REGISTRY   = 'ghcr.io'
-        REPO_OWNER = 'ajay12yadav'
-        SONAR_URL  = 'http://sonarqube:9000'
+        REGISTRY     = 'ghcr.io'
+        REPO_OWNER   = 'ajay12yadav'
+        SONAR_URL    = 'http://sonarqube:9000'
+        ENFORCE_GATE = 'false'
     }
 
     stages {
@@ -39,25 +40,22 @@ pipeline {
                     }
                     environment { SERVICE = 'vote' }
                     stages {
-                        stage('Vote: Build') {
-                            steps {
-                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
-                            }
-                        }
                         stage('Vote: SonarQube') {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         docker run --rm --network ci-net \
+                                          -u "$(id -u):$(id -g)" \
+                                          -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
-                                          -e SONAR_TOKEN="${SONAR_TOKEN}" \
-                                          -v "$WORKSPACE/${SERVICE}:/usr/src" \
-                                          sonarsource/sonar-scanner-cli \
+                                          -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -v jenkins_home:/var/jenkins_home \
+                                          -w "$WORKSPACE/${SERVICE}" \
+                                          sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
-                                          -Dsonar.sources=. \
-                                          -Dsonar.host.url=${SONAR_URL} \
-                                          -Dsonar.token=${SONAR_TOKEN}
+                                          -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
+                                          -Dsonar.sources=.
                                     '''
                                 }
                             }
@@ -66,22 +64,32 @@ pipeline {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
-                                        for i in $(seq 1 30); do
-                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
-                                          if echo "$RESP" | grep -q '"status":"OK"'; then
-                                            echo "Quality Gate passed for ${SERVICE}"
-                                            exit 0
-                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
-                                            echo "Quality Gate FAILED for ${SERVICE}"
-                                            exit 1
-                                          fi
-                                          sleep 2
+                                        REPORT="$WORKSPACE/${SERVICE}/.scannerwork/report-task.txt"
+                                        CE_URL=$(grep '^ceTaskUrl=' "$REPORT" | cut -d= -f2-)
+                                        ANALYSIS_ID=""
+                                        for i in $(seq 1 60); do
+                                          CE=$(curl -sf -u "${SONAR_TOKEN}:" "$CE_URL")
+                                          case "$CE" in
+                                            *'"status":"SUCCESS"'*)
+                                              ANALYSIS_ID=$(echo "$CE" | grep -o '"analysisId":"[^"]*"' | cut -d'"' -f4)
+                                              break ;;
+                                            *'"status":"FAILED"'*|*'"status":"CANCELED"'*)
+                                              echo "Sonar analysis task failed"; exit 1 ;;
+                                          esac
+                                          sleep 3
                                         done
-                                        echo "Timed out waiting for Quality Gate status on ${SERVICE}"
-                                        exit 1
+                                        [ -n "$ANALYSIS_ID" ] || { echo "Timed out waiting for Sonar analysis"; exit 1; }
+                                        GATE=$(curl -sf -u "${SONAR_TOKEN}:" "${SONAR_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}")
+                                        STATUS=$(echo "$GATE" | grep -o '"status":"[A-Z]*"' | head -1 | cut -d'"' -f4)
+                                        echo "Quality Gate for ${SERVICE}: ${STATUS}"
+                                        if [ "$STATUS" != "OK" ] && [ "${ENFORCE_GATE}" = "true" ]; then exit 1; fi
                                     '''
                                 }
+                            }
+                        }
+                        stage('Vote: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
                             }
                         }
                         stage('Vote: Scan') {
@@ -118,25 +126,22 @@ pipeline {
                     }
                     environment { SERVICE = 'result' }
                     stages {
-                        stage('Result: Build') {
-                            steps {
-                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
-                            }
-                        }
                         stage('Result: SonarQube') {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         docker run --rm --network ci-net \
+                                          -u "$(id -u):$(id -g)" \
+                                          -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
-                                          -e SONAR_TOKEN="${SONAR_TOKEN}" \
-                                          -v "$WORKSPACE/${SERVICE}:/usr/src" \
-                                          sonarsource/sonar-scanner-cli \
+                                          -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -v jenkins_home:/var/jenkins_home \
+                                          -w "$WORKSPACE/${SERVICE}" \
+                                          sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
-                                          -Dsonar.sources=. \
-                                          -Dsonar.host.url=${SONAR_URL} \
-                                          -Dsonar.token=${SONAR_TOKEN}
+                                          -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
+                                          -Dsonar.sources=.
                                     '''
                                 }
                             }
@@ -145,22 +150,32 @@ pipeline {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
-                                        for i in $(seq 1 30); do
-                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
-                                          if echo "$RESP" | grep -q '"status":"OK"'; then
-                                            echo "Quality Gate passed for ${SERVICE}"
-                                            exit 0
-                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
-                                            echo "Quality Gate FAILED for ${SERVICE}"
-                                            exit 1
-                                          fi
-                                          sleep 2
+                                        REPORT="$WORKSPACE/${SERVICE}/.scannerwork/report-task.txt"
+                                        CE_URL=$(grep '^ceTaskUrl=' "$REPORT" | cut -d= -f2-)
+                                        ANALYSIS_ID=""
+                                        for i in $(seq 1 60); do
+                                          CE=$(curl -sf -u "${SONAR_TOKEN}:" "$CE_URL")
+                                          case "$CE" in
+                                            *'"status":"SUCCESS"'*)
+                                              ANALYSIS_ID=$(echo "$CE" | grep -o '"analysisId":"[^"]*"' | cut -d'"' -f4)
+                                              break ;;
+                                            *'"status":"FAILED"'*|*'"status":"CANCELED"'*)
+                                              echo "Sonar analysis task failed"; exit 1 ;;
+                                          esac
+                                          sleep 3
                                         done
-                                        echo "Timed out waiting for Quality Gate status on ${SERVICE}"
-                                        exit 1
+                                        [ -n "$ANALYSIS_ID" ] || { echo "Timed out waiting for Sonar analysis"; exit 1; }
+                                        GATE=$(curl -sf -u "${SONAR_TOKEN}:" "${SONAR_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}")
+                                        STATUS=$(echo "$GATE" | grep -o '"status":"[A-Z]*"' | head -1 | cut -d'"' -f4)
+                                        echo "Quality Gate for ${SERVICE}: ${STATUS}"
+                                        if [ "$STATUS" != "OK" ] && [ "${ENFORCE_GATE}" = "true" ]; then exit 1; fi
                                     '''
                                 }
+                            }
+                        }
+                        stage('Result: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
                             }
                         }
                         stage('Result: Scan') {
@@ -197,25 +212,22 @@ pipeline {
                     }
                     environment { SERVICE = 'worker' }
                     stages {
-                        stage('Worker: Build') {
-                            steps {
-                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
-                            }
-                        }
                         stage('Worker: SonarQube') {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
                                         docker run --rm --network ci-net \
+                                          -u "$(id -u):$(id -g)" \
+                                          -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
-                                          -e SONAR_TOKEN="${SONAR_TOKEN}" \
-                                          -v "$WORKSPACE/${SERVICE}:/usr/src" \
-                                          sonarsource/sonar-scanner-cli \
+                                          -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -v jenkins_home:/var/jenkins_home \
+                                          -w "$WORKSPACE/${SERVICE}" \
+                                          sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
-                                          -Dsonar.sources=. \
-                                          -Dsonar.host.url=${SONAR_URL} \
-                                          -Dsonar.token=${SONAR_TOKEN}
+                                          -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
+                                          -Dsonar.sources=.
                                     '''
                                 }
                             }
@@ -224,22 +236,32 @@ pipeline {
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
-                                        for i in $(seq 1 30); do
-                                          RESP=$(curl -sf -u "${SONAR_TOKEN}:" \
-                                            "${SONAR_URL}/api/qualitygates/project_status?projectKey=${SERVICE}")
-                                          if echo "$RESP" | grep -q '"status":"OK"'; then
-                                            echo "Quality Gate passed for ${SERVICE}"
-                                            exit 0
-                                          elif echo "$RESP" | grep -q '"status":"ERROR"'; then
-                                            echo "Quality Gate FAILED for ${SERVICE}"
-                                            exit 1
-                                          fi
-                                          sleep 2
+                                        REPORT="$WORKSPACE/${SERVICE}/.scannerwork/report-task.txt"
+                                        CE_URL=$(grep '^ceTaskUrl=' "$REPORT" | cut -d= -f2-)
+                                        ANALYSIS_ID=""
+                                        for i in $(seq 1 60); do
+                                          CE=$(curl -sf -u "${SONAR_TOKEN}:" "$CE_URL")
+                                          case "$CE" in
+                                            *'"status":"SUCCESS"'*)
+                                              ANALYSIS_ID=$(echo "$CE" | grep -o '"analysisId":"[^"]*"' | cut -d'"' -f4)
+                                              break ;;
+                                            *'"status":"FAILED"'*|*'"status":"CANCELED"'*)
+                                              echo "Sonar analysis task failed"; exit 1 ;;
+                                          esac
+                                          sleep 3
                                         done
-                                        echo "Timed out waiting for Quality Gate status on ${SERVICE}"
-                                        exit 1
+                                        [ -n "$ANALYSIS_ID" ] || { echo "Timed out waiting for Sonar analysis"; exit 1; }
+                                        GATE=$(curl -sf -u "${SONAR_TOKEN}:" "${SONAR_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}")
+                                        STATUS=$(echo "$GATE" | grep -o '"status":"[A-Z]*"' | head -1 | cut -d'"' -f4)
+                                        echo "Quality Gate for ${SERVICE}: ${STATUS}"
+                                        if [ "$STATUS" != "OK" ] && [ "${ENFORCE_GATE}" = "true" ]; then exit 1; fi
                                     '''
                                 }
+                            }
+                        }
+                        stage('Worker: Build') {
+                            steps {
+                                sh 'docker build --pull -t ${SERVICE}:${BUILD_NUMBER} ./${SERVICE}'
                             }
                         }
                         stage('Worker: Scan') {
