@@ -4,9 +4,14 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         timestamps()
-        timeout(time: 20, unit: 'MINUTES')
+        timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '10'))
         disableConcurrentBuilds()
+    }
+
+    parameters {
+        booleanParam(name: 'FORCE_BUILD', defaultValue: false,
+                     description: 'Build and push every service, ignoring changeset filtering')
     }
 
     environment {
@@ -25,7 +30,12 @@ pipeline {
         stage('Services') {
             parallel {
                 stage('Vote') {
-                    when { changeset "vote/**" }
+                    when {
+                        anyOf {
+                            changeset "vote/**"
+                            expression { return params.FORCE_BUILD }
+                        }
+                    }
                     environment { SERVICE = 'vote' }
                     stages {
                         stage('Vote: Build') {
@@ -59,7 +69,12 @@ pipeline {
                 }
 
                 stage('Result') {
-                    when { changeset "result/**" }
+                    when {
+                        anyOf {
+                            changeset "result/**"
+                            expression { return params.FORCE_BUILD }
+                        }
+                    }
                     environment { SERVICE = 'result' }
                     stages {
                         stage('Result: Build') {
@@ -93,7 +108,12 @@ pipeline {
                 }
 
                 stage('Worker') {
-                    when { changeset "worker/**" }
+                    when {
+                        anyOf {
+                            changeset "worker/**"
+                            expression { return params.FORCE_BUILD }
+                        }
+                    }
                     environment { SERVICE = 'worker' }
                     stages {
                         stage('Worker: Build') {
