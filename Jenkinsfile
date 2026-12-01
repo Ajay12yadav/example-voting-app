@@ -55,7 +55,8 @@ pipeline {
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
-                                          -Dsonar.sources=.
+                                          -Dsonar.sources=. \
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
                                     '''
                                 }
                             }
@@ -141,7 +142,8 @@ pipeline {
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
-                                          -Dsonar.sources=.
+                                          -Dsonar.sources=. \
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
                                     '''
                                 }
                             }
@@ -227,7 +229,8 @@ pipeline {
                                           -Dsonar.projectKey=${SERVICE} \
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
-                                          -Dsonar.sources=.
+                                          -Dsonar.sources=. \
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
                                     '''
                                 }
                             }
