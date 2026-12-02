@@ -10,18 +10,16 @@ RUN apt-get update && \
 # Set the application directory Jay Yadav
 WORKDIR /usr/local/app
 
-
 # Install our requirements.txt
-COPY requirements.txt ./requirements.txt        
-
+COPY requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # setuptools vendors its own copies of wheel/jaraco.context; upgrade to clear those CVEs
 RUN pip install --no-cache-dir --upgrade setuptools
 
-
 # dev defines a stage for development, where it'll watch for filesystem changes
 FROM base AS dev
-RUN pip install watchdog
+RUN pip install --no-cache-dir watchdog
 ENV FLASK_ENV=development
 CMD ["python", "app.py"]
 
