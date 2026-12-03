@@ -10,16 +10,13 @@ pipeline {
     }
 
     parameters {
-        booleanParam(
-            name: 'FORCE_BUILD',
-            defaultValue: false,
-            description: 'Build and push every service, ignoring changeset filtering'
-        )
+        booleanParam(name: 'FORCE_BUILD', defaultValue: false,
+                     description: 'Build and push every service, ignoring changeset filtering')
     }
 
     environment {
         REGISTRY       = 'ghcr.io'
-        REPO_OWNER     = 'Ajay12yadav'
+        REPO_OWNER     = 'ajay12yadav'
         SONAR_URL      = 'http://sonarqube:9000'
         ENFORCE_GATE   = 'false'
         MANIFESTS_REPO = 'https://github.com/Ajay12yadav/voting-app-manifests.git'
@@ -110,7 +107,6 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
-                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
@@ -199,7 +195,6 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
-                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
@@ -288,7 +283,6 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
-                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
@@ -310,34 +304,35 @@ pipeline {
                 expression { env.BRANCH_NAME == env.DEPLOY_BRANCH }
             }
             steps {
-                withCredentials([usernamePassword(
-                        credentialsId: 'manifests-git',
-                        usernameVariable: 'GIT_USER',
-                        passwordVariable: 'GIT_PASS')]) {
+                withCredentials([gitUsernamePassword(credentialsId: 'manifests-git')]) {
                     sh '''
                         set -e
                         BUILT=""
-                        for f in "$WORKSPACE"/.built-*; do
+                        for f in .built-*; do
                           [ -e "$f" ] || continue
-                          BUILT="$BUILT ${f##*.built-}"
+                          BUILT="$BUILT ${f#.built-}"
                         done
                         if [ -z "$BUILT" ]; then
                           echo "No services were pushed in this build; manifests unchanged"
                           exit 0
                         fi
                         LIST=$(echo $BUILT)
-                        SRC=$(git -C "$WORKSPACE" rev-parse --short HEAD)
+                        SRC=$(git rev-parse --short HEAD)
                         echo "Updating manifests for: $LIST -> tag ${BUILD_NUMBER}"
 
-                        AUTH_REPO=$(echo "${MANIFESTS_REPO}" | sed "s#https://#https://${GIT_USER}:${GIT_PASS}@#")
-                        rm -rf "$WORKSPACE/manifests-repo"
-                        git clone --depth 1 --branch main "$AUTH_REPO" "$WORKSPACE/manifests-repo"
-                        cd "$WORKSPACE/manifests-repo"
+                        rm -rf manifests-repo
+                        git clone --depth 1 --branch main "${MANIFESTS_REPO}" manifests-repo
+                        cd manifests-repo
                         git config user.name  "jenkins-ci"
                         git config user.email "jenkins-ci@users.noreply.github.com"
 
                         for svc in $LIST; do
-                          sed -i "s|\\(image: ${REGISTRY}/${REPO_OWNER}/${svc}:\\).*|\\1${BUILD_NUMBER}|" "voting/${svc}.yaml"
+                          sed -i "s|\\(image: ${REGISTRY}/${REPO_OWNER}/${svc}:\\).*|\\1${BUILD_NUMBER}|" voting/${svc}.yaml
+                        done
+
+                        for svc in $LIST; do
+                          grep -qE "image: ${REGISTRY}/${REPO_OWNER}/${svc}:${BUILD_NUMBER}[[:space:]]*$" voting/${svc}.yaml \
+                            || { echo "Tag update did not apply to voting/${svc}.yaml"; exit 1; }
                         done
 
                         if git diff --quiet; then
