@@ -10,15 +10,20 @@ pipeline {
     }
 
     parameters {
-        booleanParam(name: 'FORCE_BUILD', defaultValue: false,
-                     description: 'Build and push every service, ignoring changeset filtering')
+        booleanParam(
+            name: 'FORCE_BUILD',
+            defaultValue: false,
+            description: 'Build and push every service, ignoring changeset filtering'
+        )
     }
 
     environment {
-        REGISTRY     = 'ghcr.io'
-        REPO_OWNER   = 'ajay12yadav'
-        SONAR_URL    = 'http://sonarqube:9000'
-        ENFORCE_GATE = 'false'
+        REGISTRY       = 'ghcr.io'
+        REPO_OWNER     = 'Ajay12yadav'
+        SONAR_URL      = 'http://sonarqube:9000'
+        ENFORCE_GATE   = 'false'
+        MANIFESTS_REPO = 'https://github.com/Ajay12yadav/voting-app-manifests.git'
+        DEPLOY_BRANCH  = 'ci/milestone-0'
     }
 
     stages {
@@ -105,12 +110,14 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
+                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
                                         docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker logout ${REGISTRY}
+                                        touch "$WORKSPACE/.built-${SERVICE}"
                                     '''
                                 }
                             }
@@ -192,12 +199,14 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
+                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
                                         docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker logout ${REGISTRY}
+                                        touch "$WORKSPACE/.built-${SERVICE}"
                                     '''
                                 }
                             }
@@ -279,17 +288,76 @@ pipeline {
                                         usernameVariable: 'GHCR_USER',
                                         passwordVariable: 'GHCR_PASS')]) {
                                     sh '''
+                                        set -e
                                         export DOCKER_CONFIG="$WORKSPACE/.docker-${SERVICE}"
                                         mkdir -p "$DOCKER_CONFIG"
                                         printf '%s' "$GHCR_PASS" | docker login ${REGISTRY} -u "$GHCR_USER" --password-stdin
                                         docker tag  ${SERVICE}:${BUILD_NUMBER} ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker push ${REGISTRY}/${REPO_OWNER}/${SERVICE}:${BUILD_NUMBER}
                                         docker logout ${REGISTRY}
+                                        touch "$WORKSPACE/.built-${SERVICE}"
                                     '''
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        stage('Update Manifests') {
+            when {
+                expression { env.BRANCH_NAME == env.DEPLOY_BRANCH }
+            }
+            steps {
+                withCredentials([usernamePassword(
+                        credentialsId: 'manifests-git',
+                        usernameVariable: 'GIT_USER',
+                        passwordVariable: 'GIT_PASS')]) {
+                    sh '''
+                        set -e
+                        BUILT=""
+                        for f in "$WORKSPACE"/.built-*; do
+                          [ -e "$f" ] || continue
+                          BUILT="$BUILT ${f##*.built-}"
+                        done
+                        if [ -z "$BUILT" ]; then
+                          echo "No services were pushed in this build; manifests unchanged"
+                          exit 0
+                        fi
+                        LIST=$(echo $BUILT)
+                        SRC=$(git -C "$WORKSPACE" rev-parse --short HEAD)
+                        echo "Updating manifests for: $LIST -> tag ${BUILD_NUMBER}"
+
+                        AUTH_REPO=$(echo "${MANIFESTS_REPO}" | sed "s#https://#https://${GIT_USER}:${GIT_PASS}@#")
+                        rm -rf "$WORKSPACE/manifests-repo"
+                        git clone --depth 1 --branch main "$AUTH_REPO" "$WORKSPACE/manifests-repo"
+                        cd "$WORKSPACE/manifests-repo"
+                        git config user.name  "jenkins-ci"
+                        git config user.email "jenkins-ci@users.noreply.github.com"
+
+                        for svc in $LIST; do
+                          sed -i "s|\\(image: ${REGISTRY}/${REPO_OWNER}/${svc}:\\).*|\\1${BUILD_NUMBER}|" "voting/${svc}.yaml"
+                        done
+
+                        if git diff --quiet; then
+                          echo "Manifests already at the desired tags; nothing to commit"
+                          exit 0
+                        fi
+                        git diff
+                        git commit -am "deploy: $LIST -> build ${BUILD_NUMBER} (app ${SRC})"
+
+                        for i in 1 2 3; do
+                          if git push origin main; then
+                            echo "Pushed manifests update"
+                            exit 0
+                          fi
+                          echo "Push rejected (attempt $i); rebasing"
+                          git pull --rebase origin main
+                        done
+                        echo "Could not push manifests after 3 attempts"
+                        exit 1
+                    '''
                 }
             }
         }
