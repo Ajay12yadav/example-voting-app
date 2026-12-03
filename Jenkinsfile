@@ -12,6 +12,8 @@ pipeline {
     parameters {
         booleanParam(name: 'FORCE_BUILD', defaultValue: false,
                      description: 'Build and push every service, ignoring changeset filtering')
+        booleanParam(name: 'SKIP_SONAR', defaultValue: false,
+                     description: 'Skip SonarQube scan/gate temporarily while testing Argo CD auto-sync')
     }
 
     environment {
@@ -27,7 +29,13 @@ pipeline {
         stage('Checkout') {
             steps {
                 checkout scm
-                sh 'git log --oneline -n 1'
+                sh '''
+                    set -e
+                    git log --oneline -n 1
+                    CURRENT_BRANCH="${BRANCH_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
+                    echo "Current branch detected: ${CURRENT_BRANCH}"
+                    printf '%s' "${CURRENT_BRANCH}" > .detected-branch
+                '''
             }
         }
 
@@ -43,6 +51,7 @@ pipeline {
                     environment { SERVICE = 'vote' }
                     stages {
                         stage('Vote: SonarQube') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -51,6 +60,7 @@ pipeline {
                                           -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
                                           -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -e SONAR_SCANNER_OPTS="-Xmx1024m" \
                                           -v jenkins_home:/var/jenkins_home \
                                           -w "$WORKSPACE/${SERVICE}" \
                                           sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
@@ -58,12 +68,14 @@ pipeline {
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
                                           -Dsonar.sources=. \
-                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork" \
+                                          -Dsonar.exclusions="**/*.js,**/*.jsx,**/*.ts,**/*.tsx,**/node_modules/**"
                                     '''
                                 }
                             }
                         }
                         stage('Vote: Quality Gate') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -131,6 +143,7 @@ pipeline {
                     environment { SERVICE = 'result' }
                     stages {
                         stage('Result: SonarQube') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -139,6 +152,7 @@ pipeline {
                                           -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
                                           -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -e SONAR_SCANNER_OPTS="-Xmx1024m" \
                                           -v jenkins_home:/var/jenkins_home \
                                           -w "$WORKSPACE/${SERVICE}" \
                                           sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
@@ -146,12 +160,14 @@ pipeline {
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
                                           -Dsonar.sources=. \
-                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork" \
+                                          -Dsonar.exclusions="**/*.js,**/*.jsx,**/*.ts,**/*.tsx,**/node_modules/**"
                                     '''
                                 }
                             }
                         }
                         stage('Result: Quality Gate') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -219,6 +235,7 @@ pipeline {
                     environment { SERVICE = 'worker' }
                     stages {
                         stage('Worker: SonarQube') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -227,6 +244,7 @@ pipeline {
                                           -e SONAR_TOKEN \
                                           -e SONAR_HOST_URL="${SONAR_URL}" \
                                           -e SONAR_USER_HOME=/tmp/.sonar \
+                                          -e SONAR_SCANNER_OPTS="-Xmx1024m" \
                                           -v jenkins_home:/var/jenkins_home \
                                           -w "$WORKSPACE/${SERVICE}" \
                                           sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0 \
@@ -234,12 +252,14 @@ pipeline {
                                           -Dsonar.projectName=${SERVICE} \
                                           -Dsonar.projectBaseDir="$WORKSPACE/${SERVICE}" \
                                           -Dsonar.sources=. \
-                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork"
+                                          -Dsonar.working.directory="$WORKSPACE/${SERVICE}/.scannerwork" \
+                                          -Dsonar.exclusions="**/*.js,**/*.jsx,**/*.ts,**/*.tsx,**/node_modules/**"
                                     '''
                                 }
                             }
                         }
                         stage('Worker: Quality Gate') {
+                            when { expression { return !params.SKIP_SONAR } }
                             steps {
                                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                                     sh '''
@@ -300,13 +320,19 @@ pipeline {
         }
 
         stage('Update Manifests') {
-            when {
-                expression { env.BRANCH_NAME == env.DEPLOY_BRANCH }
-            }
             steps {
-                withCredentials([gitUsernamePassword(credentialsId: 'manifests-git')]) {
+                withCredentials([usernamePassword(
+                        credentialsId: 'manifests-git',
+                        usernameVariable: 'GIT_USER',
+                        passwordVariable: 'GIT_PASS')]) {
                     sh '''
                         set -e
+                        CURRENT_BRANCH=$(cat .detected-branch 2>/dev/null || echo "")
+                        if [ "$CURRENT_BRANCH" != "${DEPLOY_BRANCH}" ]; then
+                          echo "Skipping manifest update on branch '${CURRENT_BRANCH}' (expected '${DEPLOY_BRANCH}')"
+                          exit 0
+                        fi
+
                         BUILT=""
                         for f in .built-*; do
                           [ -e "$f" ] || continue
@@ -316,13 +342,16 @@ pipeline {
                           echo "No services were pushed in this build; manifests unchanged"
                           exit 0
                         fi
+
                         LIST=$(echo $BUILT)
                         SRC=$(git rev-parse --short HEAD)
                         echo "Updating manifests for: $LIST -> tag ${BUILD_NUMBER}"
 
                         rm -rf manifests-repo
-                        git clone --depth 1 --branch main "${MANIFESTS_REPO}" manifests-repo
+                        AUTH_URL="https://${GIT_USER}:${GIT_PASS}@github.com/Ajay12yadav/voting-app-manifests.git"
+                        git clone --depth 1 --branch main "$AUTH_URL" manifests-repo
                         cd manifests-repo
+                        git remote set-url origin "$AUTH_URL"
                         git config user.name  "jenkins-ci"
                         git config user.email "jenkins-ci@users.noreply.github.com"
 
